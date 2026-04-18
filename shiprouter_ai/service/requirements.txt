@@ -1,0 +1,17 @@
+# ShipRouter AI Service — Server Dependencies
+# Install: pip install -r requirements.txt
+
+# Web framework
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+
+# WebSocket serialization
+msgpack>=1.0.0
+
+# ML inference (should already be installed from training venv)
+ultralytics
+# torch + torchvision pulled by ultralytics
+
+# Image handling
+Pillow>=10.0.0
+numpy>=1.24.0
