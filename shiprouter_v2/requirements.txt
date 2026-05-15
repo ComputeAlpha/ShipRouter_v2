@@ -1,0 +1,24 @@
+# ShipRouter v2 (non-lite, Jetson) — Python dependencies
+#
+# torch + torchvision are NOT listed here: on Jetson they must be installed
+# from NVIDIA's aarch64/cu126 wheel index. See install.sh.
+# tensorrt is inherited from the system site-packages via
+# `python3 -m venv venv --system-site-packages`.
+
+ultralytics>=8.3.0
+Pillow>=10.0.0
+numpy>=1.24.0
+
+# Pulled later for the full app (kept here so a single venv covers both
+# the standalone inference scripts and the app).
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+websockets>=12.0
+pyserial>=3.5
+pynmea2>=1.19.0
+pydantic>=2.5.0
+shapely>=2.0.0
+pyproj>=3.6.0
+fiona>=1.9.0
+msgpack>=1.0.0
+python-dotenv>=1.0.0

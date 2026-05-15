@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+*.engine
+*.onnx
+*.log
+models/*.pt
+models/*.engine
+models/*.onnx
+benchmarks/results/
+# keep the source-built torchvision wheel checked-in fallback
+!vendor/*.whl
