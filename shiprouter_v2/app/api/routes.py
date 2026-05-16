@@ -356,6 +356,17 @@ async def get_planner_latest():
     return service.local_planner_service.get_snapshot().to_dict()
 
 
+@router.get("/emulation/feedback")
+async def get_emulation_feedback():
+    """Emulation feedback status — the integrated course/speed last pushed
+    to the GPS-emulated firmware. {"enabled": false} on a real-GPS build."""
+    service = get_router_service()
+    svc = service.emulation_feedback_service
+    if svc is None:
+        return {"enabled": False}
+    return {"enabled": True, **svc.status()}
+
+
 # =============================================================================
 # WebSocket Endpoint
 # =============================================================================

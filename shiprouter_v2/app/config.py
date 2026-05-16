@@ -130,6 +130,31 @@ VESSEL_SAFETY_RADIUS_M = 4.0      # clearance radius around obstacles
 VESSEL_BEAM_M = 5.0               # vessel width; used by mini-radar viz
 
 # =============================================================================
+# EMULATION FEEDBACK (synthetic-GPS steering)
+# =============================================================================
+# When running the GPS-emulated firmware (HW_src/shiprouter_vessel_v2_GPSemul),
+# the vessel position is synthetic. By default that firmware sails due north
+# at a fixed speed, which makes the local planner look inert — the camera sees
+# obstacles the vessel never actually steers around.
+#
+# With this enabled, the Jetson closes the loop: it integrates the DWA's
+# advisory yaw-rate into an absolute compass course and sends the emulator a
+# {"cmd":"nav","course":<deg>,"speed":<kn>} command each tick. The emulator
+# then dead-reckons its synthetic GPS along that course, so the track on the
+# map actually follows the planner.
+#
+# ALL translation (omega -> heading) happens here on the Jetson; the Arduino
+# only receives the final course + speed. The real-GPS firmware ignores the
+# "nav" command entirely (it only acts on "tx"), so leaving this on does not
+# affect a real deployment — but set it False for production clarity.
+EMULATION_FEEDBACK_ENABLED = True     # False on a vessel with a real GPS
+EMULATION_FEEDBACK_HZ = 2.0           # nav-command rate to the emulator
+EMULATION_MAX_TURN_DEG_PER_CMD = 12.0 # clamp on course change per command
+EMULATION_MIN_SPEED_MS = 1.5          # keep the synthetic vessel moving even
+                                       # when the DWA slows hard to "hold"
+EMULATION_DEFAULT_COURSE_DEG = 0.0    # integrator seed if GPS heading unknown
+
+# =============================================================================
 # LoRa TELEMETRY (Arduino-mediated)
 # =============================================================================
 LORA_TX_INTERVAL_SECONDS = 10.0

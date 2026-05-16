@@ -26,6 +26,7 @@ from ..core import (
 from .cv_service import CVService
 from .local_planner_service import LocalPlannerService
 from .lora_telemetry import LoRaTelemetryService, TelemetrySnapshot
+from .emulation_feedback import EmulationFeedbackService
 
 # Import sea routing if available
 if HAS_SEA_ROUTING:
@@ -36,11 +37,12 @@ else:
     NavigationGuidance = None
 
 from ..config import (
-    ConnectionStatus, 
-    SystemMode, 
+    ConnectionStatus,
+    SystemMode,
     UPDATE_INTERVAL_SECONDS,
     SERIAL_PORT,
-    SERIAL_BAUDRATE
+    SERIAL_BAUDRATE,
+    EMULATION_FEEDBACK_ENABLED
 )
 
 logger = logging.getLogger(__name__)
@@ -217,6 +219,15 @@ class RouterService:
         self._local_planner = LocalPlannerService(
             state_provider=self._build_planner_inputs,
         )
+        # Emulation feedback — only meaningful with the GPS-emulated firmware.
+        # Translates the DWA decision into a course/speed command so the
+        # synthetic GPS track follows the planner. No-op on a real GPS.
+        self._emulation_feedback: Optional[EmulationFeedbackService] = None
+        if EMULATION_FEEDBACK_ENABLED:
+            self._emulation_feedback = EmulationFeedbackService(
+                serial_send_cmd=self._serial.send_cmd,
+                state_provider=self._build_emulation_inputs,
+            )
 
         # State
         self._state = SystemState()
@@ -306,6 +317,8 @@ class RouterService:
         self._cv_service.start()
         self._lora_service.start()
         self._local_planner.start()
+        if self._emulation_feedback is not None:
+            self._emulation_feedback.start()
         # Seed state with params so UI has defaults even before first batch
         self._state.cv_params = self._cv_service.get_params().to_dict()
 
@@ -314,6 +327,8 @@ class RouterService:
         await self._cv_service.stop()
         await self._lora_service.stop()
         await self._local_planner.stop()
+        if self._emulation_feedback is not None:
+            await self._emulation_feedback.stop()
     
     def _read_loop(self) -> None:
         """Background thread for reading serial data"""
@@ -590,7 +605,25 @@ class RouterService:
             "cv_batch": cv_batch_dict,
             "corridor_params": self._cv_service.get_params(),
         }
-    
+
+    def _build_emulation_inputs(self) -> Optional[dict]:
+        """State provider injected into EmulationFeedbackService.
+
+        Surfaces the latest DWA decision plus the current GPS heading so the
+        feedback service can integrate the advisory yaw-rate into a course
+        command for the emulated firmware. Pure read of state.
+        """
+        snap = self._local_planner.get_snapshot()
+        plan = snap.plan if snap.has_plan else None
+        chosen = plan.get("chosen") if plan else None
+        return {
+            "heading_deg": self._state.heading,
+            "has_plan": snap.has_plan,
+            "decision": snap.decision,
+            "chosen_v": chosen.get("v_ms") if chosen else None,
+            "chosen_omega": chosen.get("omega_rad_s") if chosen else None,
+        }
+
     def select_harbor(self, harbor_name: str) -> bool:
         """
         Select a harbor as navigation destination.
@@ -669,6 +702,10 @@ class RouterService:
     @property
     def local_planner_service(self) -> LocalPlannerService:
         return self._local_planner
+
+    @property
+    def emulation_feedback_service(self) -> Optional[EmulationFeedbackService]:
+        return self._emulation_feedback
     
     def get_state(self) -> SystemState:
         """Get current system state"""
