@@ -32,6 +32,12 @@ UPDATE_INTERVAL_SECONDS = 0.5  # Navigation recalculation interval
 EARTH_RADIUS_KM = 6371.0
 TOP_N_HARBORS = 3  # Number of nearest harbors to return
 
+# A waypoint counts as "reached" once the vessel is within this radius.
+# Waypoint progress is MONOTONIC — once reached, a waypoint stays reached, so
+# the vessel can never re-target an earlier waypoint it already cleared (that
+# non-monotonic behaviour caused the planner to oscillate between two points).
+WAYPOINT_ARRIVAL_RADIUS_KM = 0.5
+
 # =============================================================================
 # FUEL STATUS CODES
 # =============================================================================
@@ -77,10 +83,17 @@ TRT_ANNOTATED_JPEG_QUALITY = 85   # quality for annotated frames sent to UI
 # Test-image source for the synthetic camera. The non-lite v2 reuses the
 # validation set bundled with shiprouter_ai/deploy/ via a symlink in repo
 # root, so we don't duplicate ~30 MB of JPEGs.
-CV_IMAGE_DIR = BASE_DIR / "test_images_link"
-CV_BATCH_SIZE = 5                 # images per inference call
-CV_BATCH_INTERVAL_SECONDS = 5.0   # one batch every 5s
-CV_PREVIEW_FPS = 1.0              # UI rotates annotated frames at 1 fps
+CV_IMAGE_DIR = BASE_DIR / "test_images"
+# CV_BATCH_SIZE is locked to the TRT engine's static batch dimension
+# (TRT_BATCH_SIZE) — the engine is compiled for exactly this many images.
+# Changing it requires rebuilding the engine via tools/build_trt_engine.py.
+CV_BATCH_SIZE = 5                 # images per inference call (== TRT_BATCH_SIZE)
+# Cadence, tuned for on-edge inference: a batch tick costs ~0.5 s, the loop
+# sleeps CV_BATCH_INTERVAL_SECONDS after it, so a fresh batch lands roughly
+# every ~1.0 s. The UI then plays that batch's CV_BATCH_SIZE frames at
+# CV_PREVIEW_FPS — 5 frames / 5 fps = 1.0 s — giving a near-seamless preview.
+CV_BATCH_INTERVAL_SECONDS = 0.5   # sleep between batches (period ~= tick + this)
+CV_PREVIEW_FPS = 5.0              # UI annotated-frame playback rate
 
 # Corridor geometry defaults (adjustable at runtime via /api/cv/params)
 CORRIDOR_VESSEL_WIDTH_M = 5.0     # physical width of the safe corridor
@@ -121,7 +134,7 @@ DWA_VIZ_DISTANCE_M = 150.0        # extended-rollout length for map polyline
 DWA_VIZ_MIN_SPEED_MS = 2.5        # floor for viz speed (= V_MAX/2 by default)
 
 # Vessel kinematic limits (small marine craft defaults — override per hull)
-VESSEL_V_MAX_MS = 5.0             # max forward speed (m/s) — ~10 kts
+VESSEL_V_MAX_MS = 15.0             # max forward speed (m/s) — ~10 kts
 VESSEL_V_MIN_MS = 0.0
 VESSEL_OMEGA_MAX_RAD = 0.6        # max yaw rate (rad/s) — ~34 deg/s
 VESSEL_A_MAX_MS2 = 0.6            # max linear accel

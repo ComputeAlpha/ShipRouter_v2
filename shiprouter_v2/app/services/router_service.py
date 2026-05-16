@@ -42,7 +42,8 @@ from ..config import (
     UPDATE_INTERVAL_SECONDS,
     SERIAL_PORT,
     SERIAL_BAUDRATE,
-    EMULATION_FEEDBACK_ENABLED
+    EMULATION_FEEDBACK_ENABLED,
+    CV_PREVIEW_FPS
 )
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,7 @@ class SystemState:
                 "params": self.cv_params,
                 "batch_summary": self._cv_batch_summary(),
                 "obstacle": self.obstacle_state.to_dict() if self.obstacle_state else None,
+                "preview_fps": CV_PREVIEW_FPS,
             },
             "local_plan": self.local_plan,
             "lora": self.lora_status,
@@ -485,36 +487,26 @@ class RouterService:
     ) -> List[dict]:
         """
         Build list of remaining waypoints starting from current position.
-        This ensures the displayed route always starts from vessel location.
+
+        The displayed route always starts at the vessel and includes only
+        waypoints not yet reached, using the SeaRouter's MONOTONIC
+        reached-waypoint index. This keeps the drawn line consistent with the
+        waypoint the local planner steers toward and stops it snapping back to
+        a waypoint already cleared.
         """
-        from ..core.navigation import haversine_distance
-        
-        remaining = []
-        
-        # Always start with current position
-        remaining.append({
+        remaining = [{
             "lat": current_lat,
             "lon": current_lon,
             "is_origin": True,
-            "is_current_position": True
-        })
-        
-        # Find and add remaining waypoints (skip passed ones)
-        found_next = False
-        for wp in route.waypoints:
-            if wp.is_origin:
-                continue  # Skip original origin
-            
-            dist = haversine_distance(current_lat, current_lon, wp.lat, wp.lon)
-            
-            # Include waypoint if not yet reached (>500m away)
-            if dist > 0.5:
-                found_next = True
-                remaining.append(wp.to_dict())
-            elif not found_next:
-                # This waypoint has been passed, skip it
+            "is_current_position": True,
+        }]
+
+        reached = self._sea_router.reached_waypoint_index if self._sea_router else -1
+        for i, wp in enumerate(route.waypoints):
+            if wp.is_origin or i <= reached:
                 continue
-        
+            remaining.append(wp.to_dict())
+
         return remaining
     
     def _on_emergency_triggered(self) -> None:

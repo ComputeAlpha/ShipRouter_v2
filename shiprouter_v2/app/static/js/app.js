@@ -121,6 +121,7 @@ const cv = {
     currentBatch: null,
     frameIndex: 0,
     rotateTimer: null,
+    previewFps: 5.0,  // annotated-frame playback rate; synced from server config
     params: { vessel_width_m: 5.0, camera_fov_deg: 60.0, horizon_y_frac: 0.55, near_distance_m: 3.0 },
 };
 
@@ -570,6 +571,13 @@ function handleStateUpdate(data) {
 function handleCvUpdate(cvData) {
     if (!cvData) return;
 
+    // Preview playback rate is server-driven (config.CV_PREVIEW_FPS).
+    if (typeof cvData.preview_fps === 'number' && cvData.preview_fps > 0
+            && cvData.preview_fps !== cv.previewFps) {
+        cv.previewFps = cvData.preview_fps;
+        if (cv.rotateTimer) startFrameRotation();  // re-arm at the new rate
+    }
+
     // Keep sliders in sync with server params (first time only)
     if (cvData.params && !cv._paramsSynced) {
         cv.params = { ...cv.params, ...cvData.params };
@@ -622,11 +630,12 @@ async function fetchLatestBatch() {
 
 function startFrameRotation() {
     if (cv.rotateTimer) clearInterval(cv.rotateTimer);
+    const periodMs = Math.max(40, Math.round(1000 / (cv.previewFps || 5.0)));
     cv.rotateTimer = setInterval(() => {
         if (!cv.currentBatch || !cv.currentBatch.frames.length) return;
         cv.frameIndex = (cv.frameIndex + 1) % cv.currentBatch.frames.length;
         renderCurrentFrame();
-    }, 1000); // 1 fps
+    }, periodMs);
 }
 
 function renderCurrentFrame() {

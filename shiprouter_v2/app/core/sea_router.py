@@ -12,7 +12,7 @@ from .geo_classifier import GeoClassifier, ClassificationResult
 from .navigation_grid import NavigationGrid, GridGenerator, GRID_CACHE_FILE
 from .route_engine import RouteEngine, SeaRoute, RouteWaypoint
 from .navigation import haversine_distance, calculate_bearing, bearing_to_cardinal
-from ..config import DATASET_DIR
+from ..config import DATASET_DIR, WAYPOINT_ARRIVAL_RADIUS_KM
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +141,13 @@ class SeaRouter:
         self._last_terrain_was_land: Optional[bool] = None  # Track terrain changes
         self._last_destination: Optional[str] = None  # Track destination changes
         self._initialized = False
+
+        # Monotonic waypoint progress. _reached_wp_index is the list index of
+        # the furthest waypoint the vessel has reached; it only ever advances.
+        # _reached_route_ref pins the waypoints list it belongs to so the
+        # index resets automatically when the route is recomputed.
+        self._reached_wp_index: int = -1
+        self._reached_route_ref: Optional[list] = None
         
         # Harbor data for land-to-sea routing
         self._harbors: List[Tuple[str, float, float]] = []  # (name, lat, lon)
@@ -526,31 +533,48 @@ class SeaRouter:
         else:
             guidance.route_type = "direct"
         
-        # Find next waypoint
+        # --- Find next waypoint (MONOTONIC progress) ---
+        # A new route object (different destination / recalculation) carries a
+        # fresh waypoints list — reset progress when we see one.
+        wp_list = route.waypoints
+        if self._reached_route_ref is not wp_list:
+            self._reached_route_ref = wp_list
+            self._reached_wp_index = -1
+
+        # Advance the reached pointer over every waypoint we are currently
+        # within the arrival radius of. The pointer ONLY moves forward, so a
+        # waypoint we have cleared can never become the target again — this is
+        # what stops the vessel oscillating between two adjacent waypoints.
+        for i in range(self._reached_wp_index + 1, len(wp_list)):
+            wp = wp_list[i]
+            if wp.is_origin:
+                self._reached_wp_index = i
+                continue
+            dist = haversine_distance(current_lat, current_lon, wp.lat, wp.lon)
+            # Never "reach past" the destination — it must stay the target.
+            if dist <= WAYPOINT_ARRIVAL_RADIUS_KM and not wp.is_destination:
+                self._reached_wp_index = i
+            else:
+                break
+
+        # next_wp = first waypoint strictly after the reached pointer.
         next_wp = None
         waypoints_remaining = 0
-        
-        for i, wp in enumerate(route.waypoints):
-            if wp.is_origin:
+        for i, wp in enumerate(wp_list):
+            if wp.is_origin or i <= self._reached_wp_index:
                 continue
-            
-            dist = haversine_distance(current_lat, current_lon, wp.lat, wp.lon)
-            
-            # Consider waypoint "reached" if within 500m
-            if dist > 0.5:
-                if next_wp is None:
-                    next_wp = wp
-                    guidance.distance_to_next_km = dist
-                    guidance.distance_to_next_nm = dist / 1.852
-                    
-                    # Calculate bearing to next waypoint
-                    guidance.bearing_to_next = calculate_bearing(
-                        current_lat, current_lon, wp.lat, wp.lon
-                    )
-                    guidance.cardinal_to_next = bearing_to_cardinal(guidance.bearing_to_next)
-                
-                waypoints_remaining += 1
-        
+            if next_wp is None:
+                next_wp = wp
+                guidance.distance_to_next_km = haversine_distance(
+                    current_lat, current_lon, wp.lat, wp.lon
+                )
+                guidance.distance_to_next_nm = guidance.distance_to_next_km / 1.852
+                guidance.bearing_to_next = calculate_bearing(
+                    current_lat, current_lon, wp.lat, wp.lon
+                )
+                guidance.cardinal_to_next = bearing_to_cardinal(guidance.bearing_to_next)
+            waypoints_remaining += 1
+
         guidance.next_waypoint = next_wp
         guidance.waypoints_remaining = waypoints_remaining
         
@@ -584,12 +608,24 @@ class SeaRouter:
         self._embarkation_harbor = None
         self._last_terrain_was_land = None
         self._last_destination = None
+        self._reached_wp_index = -1
+        self._reached_route_ref = None
         logger.info("Route cleared")
-    
+
     @property
     def current_route(self) -> Optional[SeaRoute]:
         """Get current active route"""
         return self._current_route
+
+    @property
+    def reached_waypoint_index(self) -> int:
+        """List index of the furthest waypoint reached on the current route.
+
+        Monotonic — only advances. -1 means no waypoint reached yet. Used by
+        RouterService to build the remaining-waypoints display consistently
+        with the next-waypoint the planner is steering toward.
+        """
+        return self._reached_wp_index
     
     @property
     def embarkation_harbor(self) -> Optional[Tuple[str, float, float]]:
